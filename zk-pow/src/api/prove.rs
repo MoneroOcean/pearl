@@ -53,6 +53,7 @@ pub fn zk_prove_plain_proof(
 ) -> Result<ProveResult> {
     // Convert PlainProof to proof parameters
     let (private, public) = proof.parse_proof(block_header, seed_derivation)?;
+    public.sanity_check()?;
     if sanity_check {
         public.sanity_check_private_params(&private)?;
     }
@@ -74,42 +75,34 @@ pub fn prove_block(
     let stark = PearlStark::<GoldilocksField, 2>::new_with_params(public_params);
     let compiled_params = &stark.config.as_ref().unwrap().compiled_public_params;
 
-    let (trace_rows, stark_pis) = stark.generate_trace(public_params, private_params);
-
-    let default_pow_bits = [18, 18, 22];
-    let default_rate_bits = if compiled_params.degree_bits() >= 15 {
-        [1, 3, 7]
-    } else {
-        [2, 3, 7]
-    };
+    let circuit_params = PearlCircuitParams::prover_defaults(compiled_params.degree_bits());
     #[cfg(feature = "prover-benchmark")]
-    let default_rate_bits = {
+    let circuit_params = {
         let override_value = match std::env::var("PEARL_BENCH_STARK_RATE_BITS") {
             Ok(value) => Some(value),
             Err(std::env::VarError::NotPresent) => None,
             Err(error) => return Err(anyhow::anyhow!("Invalid benchmark rate environment: {error}")),
         };
-        let rates = benchmark_rate_bits(
-            default_rate_bits,
+        let mut params = circuit_params;
+        params.rate_bits = benchmark_rate_bits(
+            params.rate_bits,
             compiled_params.degree_bits(),
-            default_pow_bits[0],
+            params.pow_bits[0],
             override_value.as_deref(),
         )?;
         log::info!(
             "Benchmark prover rates: {:?}; PoW bits unchanged: {:?}",
-            rates,
-            default_pow_bits
+            params.rate_bits,
+            params.pow_bits
         );
-        rates
+        params
     };
+    circuit_params.sanity_check(compiled_params)?;
+
+    let (trace_rows, stark_pis) = stark.generate_trace(public_params, private_params);
 
     public_params.hash_jackpot = u32_field_array_to_hash(&stark_pis[pearl_public::HASH_JACKPOT_RANGE].try_into().unwrap());
 
-    let circuit_params = PearlCircuitParams {
-        stark_degree_bits: compiled_params.degree_bits(),
-        pow_bits: default_pow_bits.map(|b| b as usize),
-        rate_bits: default_rate_bits.map(|b| b as usize),
-    };
     PearlRecursion::compile_circuits(circuit_params, cache, true)?;
 
     let hash_public_data = public_params.public_data_commitment(&circuit_params)?;
