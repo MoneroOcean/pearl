@@ -6,7 +6,6 @@ from pearl_gateway.comm.dataclasses import (
 )
 from pearl_gateway.miner_rpc.proof_transport import (
     MAX_PACKED_PROOF_BASE64_CHARS,
-    MAX_PROOF_BASE64_CHARS,
     MAX_PROOF_BYTES,
 )
 
@@ -41,11 +40,13 @@ BASE64_PATTERN = "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)
 MAX_WORKER_COINBASE_BASE64_CHARS = ((MAX_WORKER_COINBASE_BYTES + 2) // 3) * 4
 MAX_WORKER_MERKLE_BRANCH_BASE64_CHARS = ((MAX_WORKER_MERKLE_BRANCH_BYTES + 2) // 3) * 4
 
-# Schema for submitPlainProof request - simplified to just base64 string + mining_job
+# Schema for submitPlainProof: gzip proof bytes and their exact expanded size
 SUBMIT_PLAIN_PROOF_SCHEMA = {
     "type": "object",
     "required": [
         "plain_proof",
+        "proof_encoding",
+        "proof_raw_bytes",
         "mining_job",
     ],
     "properties": {
@@ -55,7 +56,7 @@ SUBMIT_PLAIN_PROOF_SCHEMA = {
             "minLength": 4,
             "maxLength": MAX_PACKED_PROOF_BASE64_CHARS,
         },
-        "proof_encoding": {"type": "string", "enum": ["none", "gzip"]},
+        "proof_encoding": {"type": "string", "const": "gzip"},
         "proof_raw_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_PROOF_BYTES},
         "mining_job": {
             "type": "object",
@@ -95,19 +96,6 @@ SUBMIT_PLAIN_PROOF_SCHEMA = {
             "additionalProperties": False,
         },
     },
-    "allOf": [
-        {
-            "if": {
-                "properties": {"proof_encoding": {"const": "gzip"}},
-                "required": ["proof_encoding"],
-            },
-            "then": {"required": ["proof_raw_bytes"]},
-            "else": {
-                "not": {"required": ["proof_raw_bytes"]},
-                "properties": {"plain_proof": {"maxLength": MAX_PROOF_BASE64_CHARS}},
-            },
-        }
-    ],
     "additionalProperties": False,
 }
 

@@ -31,8 +31,7 @@ def _decode_plain_proof(params: dict[str, Any]) -> PlainProof:
     return PlainProof.from_base64(
         decode_proof_base64(
             params["plain_proof"],
-            params.get("proof_encoding", "none"),
-            params.get("proof_raw_bytes"),
+            params["proof_raw_bytes"],
         )
     )
 

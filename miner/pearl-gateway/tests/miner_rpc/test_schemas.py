@@ -16,6 +16,7 @@ def test_gzip_proof_requires_bounded_exact_raw_length(submit_plain_proof_params)
     validate_submit_plain_proof(params)
     for field, value in [
         ("proof_encoding", "zlib"),
+        ("proof_encoding", "none"),
         ("proof_raw_bytes", 0),
         ("proof_raw_bytes", 8 * 1024 * 1024 + 1),
     ]:
@@ -24,8 +25,9 @@ def test_gzip_proof_requires_bounded_exact_raw_length(submit_plain_proof_params)
     del params["proof_raw_bytes"]
     with pytest.raises(fastjsonschema.JsonSchemaException):
         validate_submit_plain_proof(params)
+    del params["proof_encoding"]
     with pytest.raises(fastjsonschema.JsonSchemaException):
-        validate_submit_plain_proof({**submit_plain_proof_params, "proof_raw_bytes": 1})
+        validate_submit_plain_proof(params)
 
 
 class TestJsonRpcEnvelopeSchema:

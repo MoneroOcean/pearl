@@ -75,6 +75,8 @@ def test_valid_submit_plain_proof_params(submit_plain_proof_params):
 def test_invalid_submit_plain_proof_params_missing_field():
     """Test invalid submitPlainProof params with missing field."""
     params = {
+        "proof_encoding": "gzip",
+        "proof_raw_bytes": 4,
         "plain_proof": "dGVzdA==",
         # Missing "mining_job"
     }
@@ -86,6 +88,8 @@ def test_invalid_submit_plain_proof_params_missing_field():
 def test_invalid_submit_plain_proof_params_wrong_type():
     """Test invalid submitPlainProof params with wrong type."""
     params = {
+        "proof_encoding": "gzip",
+        "proof_raw_bytes": 4,
         "plain_proof": 123,  # Should be string
         "mining_job": {
             "incomplete_header_bytes": "dGVzdA==",
@@ -101,6 +105,8 @@ def test_invalid_submit_plain_proof_params_wrong_type():
 def test_invalid_submit_plain_proof_params_invalid_base64():
     """Test invalid submitPlainProof params with invalid base64."""
     params = {
+        "proof_encoding": "gzip",
+        "proof_raw_bytes": 4,
         "plain_proof": "invalid_base64!",  # Invalid base64 characters
         "mining_job": {
             "incomplete_header_bytes": "dGVzdA==",
@@ -116,6 +122,8 @@ def test_invalid_submit_plain_proof_params_invalid_base64():
 def test_invalid_submit_plain_proof_params_negative_target():
     """Test invalid submitPlainProof params with negative target."""
     params = {
+        "proof_encoding": "gzip",
+        "proof_raw_bytes": 4,
         "plain_proof": "dGVzdA==",
         "mining_job": {
             "incomplete_header_bytes": "dGVzdA==",
@@ -131,6 +139,8 @@ def test_invalid_submit_plain_proof_params_negative_target():
 def test_invalid_submit_plain_proof_params_missing_cert_version():
     """A share must state the certificate version it was mined for."""
     params = {
+        "proof_encoding": "gzip",
+        "proof_raw_bytes": 4,
         "plain_proof": "dGVzdA==",
         "mining_job": {
             "incomplete_header_bytes": "dGVzdA==",

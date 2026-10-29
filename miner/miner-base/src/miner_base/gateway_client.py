@@ -1,3 +1,5 @@
+import base64
+import gzip
 from contextlib import AbstractContextManager
 from types import TracebackType
 
@@ -35,9 +37,15 @@ class MiningClient(AbstractContextManager):
             plain_proof: PlainProof object containing the proof data
             mining_job: MiningJob associated with this proof
         """
+        raw = base64.b64decode(plain_proof.to_base64())
         self.client.call(
             "submitPlainProof",
-            {"plain_proof": plain_proof.to_base64(), "mining_job": mining_job.to_dict()},
+            {
+                "plain_proof": base64.b64encode(gzip.compress(raw, compresslevel=1)).decode(),
+                "proof_encoding": "gzip",
+                "proof_raw_bytes": len(raw),
+                "mining_job": mining_job.to_dict(),
+            },
         )
 
     def close(self) -> None:

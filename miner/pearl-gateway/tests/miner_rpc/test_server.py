@@ -381,17 +381,11 @@ class TestMinerRpcServerJsonRpc:
         assert response["result"] == {"status": "accepted"}
         server.submission_service.submit_plain_proof.assert_awaited_once()
 
-    @pytest.mark.parametrize("encoding", [None, "none", "gzip"])
-    async def test_submit_raw_and_gzip_preserve_native_proof(
-        self, server, sample_block_template, submit_plain_proof_params, mock_client, encoding
+    async def test_submit_gzip_preserves_native_proof(
+        self, server, sample_block_template, submit_plain_proof_params, mock_client
     ):
         params = submit_plain_proof_params.copy()
-        raw = base64.b64decode(params["plain_proof"])
-        if encoding is not None:
-            params["proof_encoding"] = encoding
-        if encoding == "gzip":
-            params["plain_proof"] = base64.b64encode(gzip.compress(raw)).decode()
-            params["proof_raw_bytes"] = len(raw)
+        raw = gzip.decompress(base64.b64decode(params["plain_proof"]))
         server.work_cache.current_template = sample_block_template
         server.submission_service.submit_plain_proof.return_value = {"status": "accepted"}
 
@@ -405,23 +399,44 @@ class TestMinerRpcServerJsonRpc:
         assert base64.b64decode(submitted.to_base64()) == raw
 
     @pytest.mark.parametrize("moe", [False, True])
-    @pytest.mark.parametrize("encoding", ["none", "gzip"])
     async def test_native_decoder_preserves_dense_and_moe_transport(
-        self, server, make_dummy_plain_proof, moe, encoding
+        self, server, make_dummy_plain_proof, moe
     ):
         # These are serialization fixtures, not claims of consensus validity.
         proof = make_dummy_plain_proof(moe=moe)
         encoded = proof.to_base64()
-        params = {"plain_proof": encoded, "proof_encoding": encoding}
-        if encoding == "gzip":
-            raw = base64.b64decode(encoded)
-            params["plain_proof"] = base64.b64encode(gzip.compress(raw)).decode()
-            params["proof_raw_bytes"] = len(raw)
+        raw = base64.b64decode(encoded)
+        params = {
+            "plain_proof": base64.b64encode(gzip.compress(raw)).decode(),
+            "proof_encoding": "gzip",
+            "proof_raw_bytes": len(raw),
+        }
 
         decoded = await server._decode_submission_proof(params)
 
         assert decoded.to_base64() == encoded
         assert decoded.min_cert_version == proof.min_cert_version
+
+    @pytest.mark.parametrize("encoding", [None, "none"])
+    async def test_legacy_raw_rejected_before_native_decode(
+        self, server, sample_plain_proof, submit_plain_proof_params, mock_client, monkeypatch, encoding
+    ):
+        params = {
+            "plain_proof": sample_plain_proof.to_base64(),
+            "mining_job": submit_plain_proof_params["mining_job"],
+        }
+        if encoding is not None:
+            params["proof_encoding"] = encoding
+            params["proof_raw_bytes"] = len(base64.b64decode(params["plain_proof"]))
+        decode = AsyncMock()
+        monkeypatch.setattr(server, "_decode_submission_proof", decode)
+        response = await server._process_request(
+            json.dumps({"jsonrpc": "2.0", "method": "submitPlainProof", "params": params, "id": 2}),
+            mock_client,
+        )
+        assert response["error"]["code"] == -32602
+        decode.assert_not_awaited()
+        server.submission_service.submit_plain_proof.assert_not_awaited()
 
     async def test_invalid_gzip_does_not_reach_submission(
         self, server, submit_plain_proof_params, mock_client

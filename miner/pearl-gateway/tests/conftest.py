@@ -1,3 +1,6 @@
+import base64
+import gzip
+
 import pytest
 from pearl_mining import MatrixMerkleProof, MerkleProof, MoEProofParams, PlainProof
 
@@ -63,3 +66,15 @@ def make_dummy_plain_proof():
 @pytest.fixture
 def dummy_moe_proof(make_dummy_plain_proof):
     return make_dummy_plain_proof(moe=True)
+
+
+@pytest.fixture
+def submit_plain_proof_params(submit_plain_proof_params):
+    """Gateway submissions always carry gzip while miner fixtures remain raw."""
+    raw = base64.b64decode(submit_plain_proof_params["plain_proof"])
+    return {
+        **submit_plain_proof_params,
+        "plain_proof": base64.b64encode(gzip.compress(raw)).decode(),
+        "proof_encoding": "gzip",
+        "proof_raw_bytes": len(raw),
+    }

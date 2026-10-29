@@ -4,6 +4,8 @@ Tests complete workflows and real network communication.
 """
 
 import asyncio
+import base64
+import gzip
 import json
 import os
 import tempfile
@@ -21,8 +23,11 @@ from .mock_miner_client import MockMinerClient
 
 @pytest.fixture
 def submit_block_data(sample_plain_proof, sample_block_template):
+    raw = base64.b64decode(sample_plain_proof.to_base64())
     return {
-        "plain_proof": sample_plain_proof.to_base64(),
+        "plain_proof": base64.b64encode(gzip.compress(raw)).decode(),
+        "proof_encoding": "gzip",
+        "proof_raw_bytes": len(raw),
         "mining_job": MiningJob.from_template(sample_block_template).to_dict(),
     }
 

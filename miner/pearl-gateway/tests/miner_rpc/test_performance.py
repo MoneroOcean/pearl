@@ -7,7 +7,9 @@ Tests send pre-prepared raw JSON-RPC requests directly to the socket server.
 """
 
 import asyncio
+import base64
 import contextlib
+import gzip
 import json
 import os
 import tempfile
@@ -182,8 +184,11 @@ class RawJsonRpcClient:
 
         sample_plain_proof = _create_sample_plain_proof_for_performance()
 
+        raw = base64.b64decode(sample_plain_proof.to_base64())
         submit_plain_proof_params = {
-            "plain_proof": sample_plain_proof.to_base64(),
+            "plain_proof": base64.b64encode(gzip.compress(raw)).decode(),
+            "proof_encoding": "gzip",
+            "proof_raw_bytes": len(raw),
             "mining_job": {
                 "incomplete_header_bytes": "AAAAIDhiU/6qm0m0dHuhR3D/4amWtlumgYWBWHROIlcW1ln7CH+YUAYaAOJx8e9+e/LT+8Crf85o3D8eDKcHVk0PLvP3ZF5p//8PHQAAAAAAAAAA",
                 "target": 431358735298270906413161702650018451440568065076682751302691926835200,
