@@ -11,6 +11,23 @@ from pearl_gateway.miner_rpc.schemas import (
 )
 
 
+def test_gzip_proof_requires_bounded_exact_raw_length(submit_plain_proof_params):
+    params = {**submit_plain_proof_params, "proof_encoding": "gzip", "proof_raw_bytes": 1}
+    validate_submit_plain_proof(params)
+    for field, value in [
+        ("proof_encoding", "zlib"),
+        ("proof_raw_bytes", 0),
+        ("proof_raw_bytes", 8 * 1024 * 1024 + 1),
+    ]:
+        with pytest.raises(fastjsonschema.JsonSchemaException):
+            validate_submit_plain_proof({**params, field: value})
+    del params["proof_raw_bytes"]
+    with pytest.raises(fastjsonschema.JsonSchemaException):
+        validate_submit_plain_proof(params)
+    with pytest.raises(fastjsonschema.JsonSchemaException):
+        validate_submit_plain_proof({**submit_plain_proof_params, "proof_raw_bytes": 1})
+
+
 class TestJsonRpcEnvelopeSchema:
     """Test JSON-RPC envelope schema validation."""
 
@@ -289,6 +306,6 @@ class TestSubmitPlainProofSchema:
         invalid_params["mining_job"]["target"] = -1
         with pytest.raises(
             fastjsonschema.JsonSchemaException,
-            match='must be bigger than or equal to 1',
+            match="must be bigger than or equal to 1",
         ):
             validate_submit_plain_proof(invalid_params)

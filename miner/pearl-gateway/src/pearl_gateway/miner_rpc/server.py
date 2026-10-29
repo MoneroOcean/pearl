@@ -11,6 +11,7 @@ from pearl_mining import PlainProof
 
 from pearl_gateway.comm.dataclasses import BlockTemplate, MiningJob, MiningPausedError
 from pearl_gateway.config import MinerRpcConfig
+from pearl_gateway.miner_rpc.proof_transport import decode_proof_base64
 from pearl_gateway.miner_rpc.schemas import (
     validate_get_mining_info,
     validate_jsonrpc,
@@ -24,6 +25,16 @@ logger = get_logger(__name__)
 # Bounded wire allowance for an 8 MiB decoded proof plus base64/JSON overhead.
 READER_BUFFER_LIMIT = 12 * 1024 * 1024
 CLIENT_READ_TIMEOUT_SECONDS = 65
+
+
+def _decode_plain_proof(params: dict[str, Any]) -> PlainProof:
+    return PlainProof.from_base64(
+        decode_proof_base64(
+            params["plain_proof"],
+            params.get("proof_encoding", "none"),
+            params.get("proof_raw_bytes"),
+        )
+    )
 
 
 @dataclass
@@ -58,6 +69,8 @@ class MinerRpcServer:
         self.server: asyncio.Server | None = None
         self.clients: dict[int, ClientInfo] = {}
         self._next_client_id = 0
+        # Inflate and native parsing are bounded and serialized off the RPC loop.
+        self._proof_decode_lock = asyncio.Lock()
 
     def _allocate_client_id(self) -> int:
         """Allocate a unique client ID."""
@@ -198,6 +211,21 @@ class MinerRpcServer:
             return self._jsonrpc_error(-32602, "Invalid params", request_id)
         return None
 
+    async def _decode_submission_proof(self, params: dict[str, Any]) -> PlainProof:
+        await self._proof_decode_lock.acquire()
+        decode_task = asyncio.create_task(asyncio.to_thread(_decode_plain_proof, params))
+
+        def release_decode(task: asyncio.Task) -> None:
+            self._proof_decode_lock.release()
+            # A disconnected caller may no longer await a decoding failure.
+            if not task.cancelled():
+                task.exception()
+
+        decode_task.add_done_callback(release_decode)
+        # Cancellation of the caller must not release capacity while its thread
+        # is still inflating or parsing an untrusted proof.
+        return await asyncio.shield(decode_task)
+
     async def _process_request(self, request_line: str, client: ClientInfo) -> dict[str, Any]:
         """Process a single JSON-RPC request with validation."""
         request_id = None
@@ -233,7 +261,10 @@ class MinerRpcServer:
             elif method == "submitPlainProof":
                 if error := self._validate_params(validate_submit_plain_proof, params, request_id):
                     return error
-                plain_proof = PlainProof.from_base64(params["plain_proof"])
+                try:
+                    plain_proof = await self._decode_submission_proof(params)
+                except ValueError:
+                    return self._jsonrpc_error(-32602, "Invalid proof", request_id)
                 mining_job = MiningJob.from_dict(params["mining_job"])
                 result = await self.handle_submit_plain_proof(plain_proof, mining_job)
                 return self._jsonrpc_success(result, request_id)

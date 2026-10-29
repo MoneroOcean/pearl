@@ -3,9 +3,12 @@ Unit tests for MinerRpcServer.
 """
 
 import asyncio
+import base64
+import gzip
 import json
 import os
 import tempfile
+import threading
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -232,9 +235,10 @@ class TestMinerRpcServerHandlers:
         work_cache = WorkCache()
         await work_cache.update_template(sample_block_template)
         worker_job = await work_cache.get_mining_job(9)
-        mismatched_header = bytes(
-            [worker_job.incomplete_header_bytes[0] ^ 1]
-        ) + worker_job.incomplete_header_bytes[1:]
+        mismatched_header = (
+            bytes([worker_job.incomplete_header_bytes[0] ^ 1])
+            + worker_job.incomplete_header_bytes[1:]
+        )
         mismatched_job = replace(worker_job, incomplete_header_bytes=mismatched_header)
 
         work_cache._variants_by_worker_id.clear()
@@ -251,9 +255,10 @@ class TestMinerRpcServerHandlers:
     ):
         server.work_cache.current_template = sample_block_template
         worker_job = MiningJob.from_template(sample_block_template.for_worker_id(9))
-        mismatched_header = bytes(
-            [worker_job.incomplete_header_bytes[0] ^ 1]
-        ) + worker_job.incomplete_header_bytes[1:]
+        mismatched_header = (
+            bytes([worker_job.incomplete_header_bytes[0] ^ 1])
+            + worker_job.incomplete_header_bytes[1:]
+        )
         mismatched_job = replace(worker_job, incomplete_header_bytes=mismatched_header)
 
         result = await server.handle_submit_plain_proof(sample_plain_proof, mismatched_job)
@@ -320,9 +325,7 @@ class TestMinerRpcServerJsonRpc:
             "worker_coinbase_offset",
             "worker_merkle_branch",
         }.issubset(result)
-        server.work_cache.get_mining_job.assert_awaited_once_with(
-            0, include_worker_recipe=True
-        )
+        server.work_cache.get_mining_job.assert_awaited_once_with(0, include_worker_recipe=True)
 
     async def test_get_mining_info_preserves_explicit_worker_variant(
         self, server, sample_block_template, mock_client
@@ -346,9 +349,7 @@ class TestMinerRpcServerJsonRpc:
         assert "worker_coinbase_bytes" not in result
         assert "worker_coinbase_offset" not in result
         assert "worker_merkle_branch" not in result
-        server.work_cache.get_mining_job.assert_awaited_once_with(
-            255, include_worker_recipe=False
-        )
+        server.work_cache.get_mining_job.assert_awaited_once_with(255, include_worker_recipe=False)
 
     async def test_valid_submit_block_request(
         self,
@@ -379,6 +380,91 @@ class TestMinerRpcServerJsonRpc:
         assert response.get("error") is None
         assert response["result"] == {"status": "accepted"}
         server.submission_service.submit_plain_proof.assert_awaited_once()
+
+    @pytest.mark.parametrize("encoding", [None, "none", "gzip"])
+    async def test_submit_raw_and_gzip_preserve_native_proof(
+        self, server, sample_block_template, submit_plain_proof_params, mock_client, encoding
+    ):
+        params = submit_plain_proof_params.copy()
+        raw = base64.b64decode(params["plain_proof"])
+        if encoding is not None:
+            params["proof_encoding"] = encoding
+        if encoding == "gzip":
+            params["plain_proof"] = base64.b64encode(gzip.compress(raw)).decode()
+            params["proof_raw_bytes"] = len(raw)
+        server.work_cache.current_template = sample_block_template
+        server.submission_service.submit_plain_proof.return_value = {"status": "accepted"}
+
+        response = await server._process_request(
+            json.dumps({"jsonrpc": "2.0", "method": "submitPlainProof", "params": params, "id": 2}),
+            mock_client,
+        )
+
+        assert response["result"] == {"status": "accepted"}
+        submitted = server.submission_service.submit_plain_proof.await_args.args[0]
+        assert base64.b64decode(submitted.to_base64()) == raw
+
+    @pytest.mark.parametrize("moe", [False, True])
+    @pytest.mark.parametrize("encoding", ["none", "gzip"])
+    async def test_native_decoder_preserves_dense_and_moe_transport(
+        self, server, make_dummy_plain_proof, moe, encoding
+    ):
+        # These are serialization fixtures, not claims of consensus validity.
+        proof = make_dummy_plain_proof(moe=moe)
+        encoded = proof.to_base64()
+        params = {"plain_proof": encoded, "proof_encoding": encoding}
+        if encoding == "gzip":
+            raw = base64.b64decode(encoded)
+            params["plain_proof"] = base64.b64encode(gzip.compress(raw)).decode()
+            params["proof_raw_bytes"] = len(raw)
+
+        decoded = await server._decode_submission_proof(params)
+
+        assert decoded.to_base64() == encoded
+        assert decoded.min_cert_version == proof.min_cert_version
+
+    async def test_invalid_gzip_does_not_reach_submission(
+        self, server, submit_plain_proof_params, mock_client
+    ):
+        params = {
+            **submit_plain_proof_params,
+            "plain_proof": "AAAA",
+            "proof_encoding": "gzip",
+            "proof_raw_bytes": 1,
+        }
+        response = await server._process_request(
+            json.dumps({"jsonrpc": "2.0", "method": "submitPlainProof", "params": params, "id": 2}),
+            mock_client,
+        )
+        assert response["error"]["code"] == -32602
+        server.submission_service.submit_plain_proof.assert_not_awaited()
+
+    async def test_decode_capacity_survives_caller_cancellation(self, server, monkeypatch):
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def decode(params):
+            calls.append(params)
+            started.set()
+            assert release.wait(5)
+            return params
+
+        monkeypatch.setattr("pearl_gateway.miner_rpc.server._decode_plain_proof", decode)
+        first = asyncio.create_task(server._decode_submission_proof({"id": 1}))
+        await asyncio.to_thread(started.wait, 5)
+        assert started.is_set()
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert server._proof_decode_lock.locked()
+        second = asyncio.create_task(server._decode_submission_proof({"id": 2}))
+        await asyncio.sleep(0)
+        assert len(calls) == 1
+        assert not second.done()
+        release.set()
+        assert await second == {"id": 2}
+        assert not server._proof_decode_lock.locked()
 
     async def test_submit_request_waits_for_submission_service(
         self,
@@ -507,7 +593,7 @@ class TestMinerRpcServerJsonRpc:
         response = await server._process_request(request_line, mock_client)
 
         assert response["error"]["code"] == -32000
-        assert 'Internal error' in response["error"]["message"]
+        assert "Internal error" in response["error"]["message"]
 
 
 @pytest.mark.integration

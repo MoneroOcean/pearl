@@ -14,6 +14,13 @@ PearlGateway sits between your Pearl node (e.g., pearld) and a local Miner proce
 - Support for Unix Domain Socket and TCP communication
 - Configurable refresh intervals and authentication
 
+`submitPlainProof` accepts legacy raw-base64 proofs and packed proofs in the same JSON RPC.
+For packed submissions, set `proof_encoding` to `"gzip"`, encode the gzip bytes in
+`plain_proof`, and provide `proof_raw_bytes` with the exact decompressed length. Omit the
+encoding or use `"none"` for existing raw submissions. Raw proofs are limited to 8 MiB;
+packed input allows an additional 64 KiB for gzip overhead. Decompression and native
+parsing run outside the RPC event loop, with serialized decoding and a bounded output.
+
 ### Architecture
 
 ```

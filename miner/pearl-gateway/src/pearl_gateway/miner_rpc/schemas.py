@@ -4,6 +4,11 @@ from pearl_gateway.comm.dataclasses import (
     MAX_WORKER_COINBASE_BYTES,
     MAX_WORKER_MERKLE_BRANCH_BYTES,
 )
+from pearl_gateway.miner_rpc.proof_transport import (
+    MAX_PACKED_PROOF_BASE64_CHARS,
+    MAX_PROOF_BASE64_CHARS,
+    MAX_PROOF_BYTES,
+)
 
 """
 JSON Schema definitions for validating JSON-RPC requests in PearlGateway.
@@ -33,7 +38,6 @@ GET_MINING_INFO_SCHEMA = {
 
 # Base64 pattern for encoding
 BASE64_PATTERN = "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
-MAX_PROOF_BASE64_CHARS = ((8 * 1024 * 1024 + 2) // 3) * 4
 MAX_WORKER_COINBASE_BASE64_CHARS = ((MAX_WORKER_COINBASE_BYTES + 2) // 3) * 4
 MAX_WORKER_MERKLE_BRANCH_BASE64_CHARS = ((MAX_WORKER_MERKLE_BRANCH_BYTES + 2) // 3) * 4
 
@@ -49,8 +53,10 @@ SUBMIT_PLAIN_PROOF_SCHEMA = {
             "type": "string",
             "pattern": BASE64_PATTERN,
             "minLength": 4,
-            "maxLength": MAX_PROOF_BASE64_CHARS,
+            "maxLength": MAX_PACKED_PROOF_BASE64_CHARS,
         },
+        "proof_encoding": {"type": "string", "enum": ["none", "gzip"]},
+        "proof_raw_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_PROOF_BYTES},
         "mining_job": {
             "type": "object",
             "required": ["incomplete_header_bytes", "target", "cert_version"],
@@ -89,6 +95,19 @@ SUBMIT_PLAIN_PROOF_SCHEMA = {
             "additionalProperties": False,
         },
     },
+    "allOf": [
+        {
+            "if": {
+                "properties": {"proof_encoding": {"const": "gzip"}},
+                "required": ["proof_encoding"],
+            },
+            "then": {"required": ["proof_raw_bytes"]},
+            "else": {
+                "not": {"required": ["proof_raw_bytes"]},
+                "properties": {"plain_proof": {"maxLength": MAX_PROOF_BASE64_CHARS}},
+            },
+        }
+    ],
     "additionalProperties": False,
 }
 
